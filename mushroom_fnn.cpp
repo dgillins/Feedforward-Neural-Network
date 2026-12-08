@@ -40,11 +40,21 @@ vector<Row> load(const string& filename) {
         stringstream s(line);
         vector<string> fields;
         string cell;
-        while (getline(s, cell, ',')) fields.push_back(cell);
-        if (fields.size() != 23) throw runtime_error("Expected 23 fields per row");
+        while (getline(s, cell, ',')) {
+            // csv.writer may produce CRLF line endings; strip trailing CR
+            // and other surrounding whitespace from every field.
+            const string whitespace = " \\t\\r\\n";
+            size_t start = cell.find_first_not_of(whitespace);
+            if (start == string::npos) cell.clear();
+            else cell = cell.substr(start, cell.find_last_not_of(whitespace) - start + 1);
+            fields.push_back(cell);
+        }
+        if (fields.size() != 23)
+            throw runtime_error("Expected 23 fields per row, found " + to_string(fields.size()));
         string label = fields.back();
         fields.pop_back();
-        if (label != "e" && label != "p") throw runtime_error("Invalid label");
+        if (label != "e" && label != "p")
+            throw runtime_error("Invalid label: [" + label + "]");
         rows.push_back({fields, label});
     }
     return rows;
