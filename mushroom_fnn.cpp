@@ -75,6 +75,21 @@ void project2Split(const vector<Row>& rows, vector<Row>& train, vector<Row>& tes
             (i < testCount ? test : train).push_back(entries[i]);
     }
 }
+// A deterministic, class-stratified validation subset of the Project 2
+// training partition. The original test partition is not touched.
+void validationSplit(const vector<Row>& rows, vector<Row>& fit, vector<Row>& validation) {
+    map<string, vector<Row>> groups;
+    for (const auto& row : rows) groups[row.label].push_back(row);
+    mt19937 rng(2026);
+    for (const auto& group : groups) {
+        vector<Row> entries = group.second;
+        shuffle(entries.begin(), entries.end(), rng);
+        int n = (int)entries.size();
+        int valCount = (int)(n * 0.20 + 0.5);
+        for (int i = 0; i < n; ++i)
+            (i < valCount ? validation : fit).push_back(entries[i]);
+    }
+}
 struct Encoder {
     vector<map<string, int>> positions;
     int dimension = 0;
@@ -156,43 +171,72 @@ int main(int argc, char* argv[]) {
         int hidden = argc > 2 ? stoi(argv[2]) : 16;
         int epochs = argc > 3 ? stoi(argv[3]) : 50;
         double lr = argc > 4 ? stod(argv[4]) : 0.05;
-        if (hidden < 1 || hidden > 1024 || epochs < 1 || lr <= 0)
-            throw runtime_error("Invalid training settings");
+        string mode = argc > 5 ? argv[5] : "validate";
+        int seed = argc > 6 ? stoi(argv[6]) : 42;
+        if (hidden < 1 || hidden > 1024 || epochs < 1 || lr <= 0 ||
+            (mode != "validate" && mode != "test"))
+            throw runtime_error("Usage: ./mushroom_fnn data/mushroom.csv HIDDEN EPOCHS LR validate|test [SEED]");
+
         auto rows = load(path);
-        vector<Row> rawTrain, rawTest;
-        project2Split(rows, rawTrain, rawTest);
-        Encoder encoder(rawTrain); // Never learn categories from test rows.
-        auto train = encoder.transform(rawTrain);
-        auto test = encoder.transform(rawTest);
-        FNN model(encoder.dimension, hidden, 42);
-        mt19937 shuffleRng(123);
-        cout << fixed << setprecision(4);
+        vector<Row> development, heldOutTest;
+        project2Split(rows, development, heldOutTest);
+        vector<Row> fitRows, evaluationRows;
+        if (mode == "validate") {
+            validationSplit(development, fitRows, evaluationRows);
+        } else {
+            fitRows = move(development);
+            evaluationRows = move(heldOutTest);
+        }
+        // Fit the encoder strictly on the records being used for weight updates.
+        Encoder encoder(fitRows);
+        auto training = encoder.transform(fitRows);
+        auto evaluation = encoder.transform(evaluationRows);
+
+        FNN model(encoder.dimension, hidden, seed);
+        mt19937 shuffleRng(seed + 1000);
+        cout << fixed << setprecision(6);
+        cout << "Mode: " << mode << " | Initialization seed: " << seed << "\n";
         cout << "Mushroom observations: " << rows.size() << "\n";
-        cout << "Training: " << train.size() << " | Testing: " << test.size() << "\n";
+        cout << "Training: " << training.size() << " | "
+             << (mode == "validate" ? "Validation: " : "Testing: ")
+             << evaluation.size() << "\n";
         cout << "Encoded input features: " << encoder.dimension << "\n";
         cout << "Network: " << encoder.dimension << " -> " << hidden << " -> 1\n";
         cout << "Learning rate: " << lr << " | Epochs: " << epochs << "\n";
         auto start = chrono::steady_clock::now();
         for (int epoch = 1; epoch <= epochs; ++epoch) {
-            shuffle(train.begin(), train.end(), shuffleRng);
-            for (const auto& sample : train) model.update(sample, lr);
+            shuffle(training.begin(), training.end(), shuffleRng);
+            for (const auto& sample : training) model.update(sample, lr);
             if (epoch == 1 || epoch % 10 == 0 || epoch == epochs)
                 cout << "Epoch " << epoch << " | Training loss: "
-                     << loss(model, train) << "\n";
+                     << loss(model, training) << "\n";
         }
         auto stop = chrono::steady_clock::now();
+
         int matrix[2][2] = {{0, 0}, {0, 0}};
-        for (const auto& sample : test)
+        for (const auto& sample : evaluation)
             ++matrix[sample.label][model.predict(sample.features) >= 0.5 ? 1 : 0];
         int correct = matrix[0][0] + matrix[1][1];
-        cout << "\nHeld-out confusion matrix (actual rows / predicted columns)\n";
+        double accuracy = 100.0 * correct / evaluation.size();
+        double trainingSeconds = chrono::duration<double>(stop - start).count();
+        double evaluationLoss = loss(model, evaluation);
+        cout << "\n" << (mode == "validate" ? "Validation" : "Test")
+             << " confusion matrix (actual rows / predicted columns)\n";
         cout << "              e       p\n";
         cout << "Actual e: " << setw(7) << matrix[0][0] << setw(8) << matrix[0][1] << "\n";
         cout << "Actual p: " << setw(7) << matrix[1][0] << setw(8) << matrix[1][1] << "\n";
-        cout << "Test accuracy: " << 100.0 * correct / test.size()
-             << "% (" << correct << "/" << test.size() << ")\n";
-        cout << "Training elapsed seconds: "
-             << chrono::duration<double>(stop - start).count() << "\n";
+        cout << (mode == "validate" ? "Validation" : "Test")
+             << " accuracy: " << accuracy
+             << "% (" << correct << "/" << evaluation.size() << ")\n";
+        cout << "Evaluation loss: " << evaluationLoss << "\n";
+        cout << "Training elapsed seconds: " << trainingSeconds << "\n";
+        // Machine-readable line for the automated experiment runner.
+        cout << "RESULT," << mode << "," << hidden << "," << epochs << ","
+             << lr << "," << seed << "," << training.size() << ","
+             << evaluation.size() << "," << accuracy << "," << evaluationLoss
+             << "," << trainingSeconds << "," << matrix[0][0] << ","
+             << matrix[0][1] << "," << matrix[1][0] << ","
+             << matrix[1][1] << "\n";
     } catch (const exception& e) {
         cerr << "Error: " << e.what() << "\n";
         return 1;
