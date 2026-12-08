@@ -1,28 +1,27 @@
 # Feedforward Neural Network — Project 3
 
-C++17 implementation of a feedforward neural network with at least one hidden layer, developed for a Machine Learning Algorithms course.
+C++17 feedforward neural network implemented from scratch for the Machine Learning Algorithms course.
 
-## Step 1: Forward propagation
+## Step 2: XOR validation of forward propagation and backpropagation
 
-The first version reads a small XOR classification dataset, creates a **2-input, 4-hidden-neuron, 1-output** neural network with deterministic random weights, and performs forward propagation through sigmoid activations.
+The network uses 2 numeric inputs, one hidden layer with 4 sigmoid neurons, and one sigmoid output. It implements binary cross-entropy loss and stochastic gradient descent backpropagation with a fixed weight initialization seed (42).
 
-**Important:** The network is not trained yet. Initial predictions are for checking data loading and the forward pass, not for measuring classification accuracy. We will add backpropagation next.
+The initial example is the four-row XOR dataset (`data/xor.csv`). The network trains for 20,000 epochs using learning rate 0.5, then reports probabilities, predictions, and **training accuracy**. These four rows are the training examples, **not a held-out test set**.
 
-### Build and run
-
-From the repository root in Codespaces:
+### Compile and run in GitHub Codespaces
 
 ```bash
+git pull origin main
 g++ -std=c++17 -O2 main.cpp -o fnn
 ./fnn data/xor.csv
 ```
 
-Expected: 4 examples; network architecture printed; probabilities and class predictions for all four XOR observations.
+The loss should decrease and the final four XOR predictions should be correct. This is a first behavior check, **not yet an independent numerical gradient check**.
 
-## Planned work
+## Next steps
 
-1. Add binary cross-entropy loss and backpropagation for weight updates.
-2. Validate training on XOR and independently check gradients.
-3. Convert the UCI Mushroom categorical dataset into numerical inputs.
-4. Run fixed train/validation/test splits; compare hidden neurons, learning rates and epochs.
-5. Report confusion matrices, accuracy, execution time, and memory and compare to our previous classifiers.
+1. Add numerical gradient checking to independently validate backpropagation derivatives.
+2. Generalize the network to arbitrary numbers of input features and prepare UCI Mushroom observations using training-only one-hot encoding.
+3. Use fixed training/validation/test splits and study hidden layer sizes, learning rates, and epochs.
+4. Measure classification accuracy, confusion matrices, elapsed time, and peak memory.
+5. Compare the results against Decision Tree Induction, Naive Bayes, KNN, and Logistic Regression.
