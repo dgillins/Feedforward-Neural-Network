@@ -43,7 +43,7 @@ vector<Row> load(const string& filename) {
         while (getline(s, cell, ',')) {
             // csv.writer may produce CRLF line endings; strip trailing CR
             // and other surrounding whitespace from every field.
-            const string whitespace = " \\t\\r\\n";
+            const string whitespace = " \t\r\n";
             size_t start = cell.find_first_not_of(whitespace);
             if (start == string::npos) cell.clear();
             else cell = cell.substr(start, cell.find_last_not_of(whitespace) - start + 1);
