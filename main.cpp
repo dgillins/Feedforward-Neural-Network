@@ -111,6 +111,75 @@ struct NeuralNetwork {
     }
 };
 
+
+// Independent validation: compare backpropagation derivatives with finite differences.
+// No training updates are performed during this test.
+double averageLoss(const NeuralNetwork& network, const vector<Example>& data) {
+    double total = 0.0;
+    for (const auto& e : data) {
+        double p = clamp(network.forward(e.features), 1e-12, 1.0 - 1e-12);
+        total -= e.label * log(p) + (1 - e.label) * log(1.0 - p);
+    }
+    return total / data.size();
+}
+
+bool gradientCheck(NeuralNetwork& network, const vector<Example>& data) {
+    const int hiddenCount = (int)network.hiddenWeights.size();
+    const int inputCount = (int)network.hiddenWeights[0].size();
+    vector<vector<double>> hiddenGrad(hiddenCount, vector<double>(inputCount, 0.0));
+    vector<double> hiddenBiasGrad(hiddenCount, 0.0);
+    vector<double> outputGrad(hiddenCount, 0.0);
+    double outputBiasGrad = 0.0;
+
+    // Analytical gradients averaged over all training examples.
+    for (const auto& e : data) {
+        vector<double> hidden;
+        double p = network.forward(e.features, &hidden);
+        double delta = p - e.label;
+        outputBiasGrad += delta;
+        for (int h = 0; h < hiddenCount; ++h) {
+            outputGrad[h] += delta * hidden[h];
+            double hd = delta * network.outputWeights[h] *
+                        hidden[h] * (1.0 - hidden[h]);
+            hiddenBiasGrad[h] += hd;
+            for (int j = 0; j < inputCount; ++j)
+                hiddenGrad[h][j] += hd * e.features[j];
+        }
+    }
+    double n = (double)data.size();
+    const double epsilon = 1e-5;
+    double maxError = 0.0;
+    int checked = 0;
+
+    // Each parameter is perturbed without changing the others.
+    auto compare = [&](double& parameter, double analyticSum) {
+        double initial = parameter;
+        parameter = initial + epsilon;
+        double plusLoss = averageLoss(network, data);
+        parameter = initial - epsilon;
+        double minusLoss = averageLoss(network, data);
+        parameter = initial;
+        double numerical = (plusLoss - minusLoss) / (2.0 * epsilon);
+        double analytic = analyticSum / n;
+        maxError = max(maxError, abs(numerical - analytic));
+        ++checked;
+    };
+
+    for (int h = 0; h < hiddenCount; ++h) {
+        for (int j = 0; j < inputCount; ++j)
+            compare(network.hiddenWeights[h][j], hiddenGrad[h][j]);
+        compare(network.hiddenBiases[h], hiddenBiasGrad[h]);
+        compare(network.outputWeights[h], outputGrad[h]);
+    }
+    compare(network.outputBias, outputBiasGrad);
+
+    cout << "Numerical gradient check: " << checked
+         << " parameters | Max absolute error: "
+         << scientific << setprecision(6) << maxError << fixed << setprecision(4)
+         << " | " << (maxError < 1e-6 ? "PASS" : "FAIL") << '\n';
+    return maxError < 1e-6;
+}
+
 int main(int argc, char* argv[]) {
     string filename = "data/xor.csv";
     if (argc > 1) filename = argv[1];
@@ -126,6 +195,11 @@ int main(int argc, char* argv[]) {
         cout << e.features[0] << ", " << e.features[1]
              << " | Actual: " << e.label
              << " | Probability: " << network.forward(e.features) << '\n';
+
+    if (!gradientCheck(network, data)) {
+        cerr << "Backpropagation gradient check failed; stopping before training.\n";
+        return 2;
+    }
 
     const int epochs = 20000;
     const double learningRate = 0.5;
