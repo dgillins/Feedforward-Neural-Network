@@ -1,3 +1,6 @@
+// TA WALKTHROUGH: READ -> SPLIT -> ENCODE -> BUILD -> PREDICT -> LEARN -> TEST
+// This file implements the full Mushroom classifier in C++ from scratch.
+// Key functions to explain: Encoder, FNN constructor, predict(), update(), loss().
 // Large-scale UCI Mushroom FNN benchmark (C++17, from scratch).
 // Compile: g++ -std=c++17 -O2 mushroom_fnn.cpp -o mushroom_fnn
 // Run: ./mushroom_fnn data/mushroom.csv 16 50 0.05
@@ -16,6 +19,8 @@
 #include <chrono>
 using namespace std;
 
+// STEP 1: DATA REPRESENTATION
+// Row = raw categorical data; Sample = numerical inputs for the neural network.
 struct Row {
     vector<string> fields;
     string label;
@@ -24,11 +29,16 @@ struct Sample {
     vector<double> features;
     int label; // e = 0, p = 1
 };
+// ACTIVATION: sigmoid turns any weighted sum into a number between 0 and 1.
+// Hidden layer: introduces nonlinearity. Output layer: poisonous probability.
 double sigmoid(double z) {
     if (z >= 0) return 1.0 / (1.0 + exp(-z));
     double e = exp(z);
     return e / (1.0 + e);
 }
+// STEP 2: READ THE CSV
+// PSEUDOCODE: open file -> skip header -> read 22 attributes + class label.
+// The class must be 'e' (edible) or 'p' (poisonous).
 vector<Row> load(const string& filename) {
     ifstream file(filename);
     if (!file) throw runtime_error("Cannot open " + filename);
@@ -60,6 +70,9 @@ vector<Row> load(const string& filename) {
     return rows;
 }
 // Identical class ordering, PRNG seed, and shuffle procedure to Project 2.
+// STEP 3: FIRST SPLIT
+// PSEUDOCODE: group by class -> shuffle with seed 42 -> 75% development,
+// 25% test; keep the edible/poisonous class proportions similar.
 void project2Split(const vector<Row>& rows, vector<Row>& train, vector<Row>& test) {
     map<string, vector<Row>> groups;
     for (const auto& row : rows) groups[row.label].push_back(row);
@@ -77,6 +90,9 @@ void project2Split(const vector<Row>& rows, vector<Row>& train, vector<Row>& tes
 }
 // A deterministic, class-stratified validation subset of the Project 2
 // training partition. The original test partition is not touched.
+// STEP 4: VALIDATION SPLIT (only during parameter tuning)
+// PSEUDOCODE: from development data, reserve 20% for validation;
+// train on the other 80%. Do not use the test set to tune settings.
 void validationSplit(const vector<Row>& rows, vector<Row>& fit, vector<Row>& validation) {
     map<string, vector<Row>> groups;
     for (const auto& row : rows) groups[row.label].push_back(row);
@@ -90,6 +106,10 @@ void validationSplit(const vector<Row>& rows, vector<Row>& fit, vector<Row>& val
             (i < valCount ? validation : fit).push_back(entries[i]);
     }
 }
+// STEP 5: ONE-HOT ENCODING
+// PSEUDOCODE: learn category positions from TRAINING data only;
+// convert each category into a binary 0/1 feature.
+// For the final dataset this produces 117 numerical inputs.
 struct Encoder {
     vector<map<string, int>> positions;
     int dimension = 0;
@@ -114,10 +134,16 @@ struct Encoder {
         return samples;
     }
 };
+// STEP 6: BUILD THE NEURAL NETWORK
+// first = input-to-hidden weights; last = hidden-to-output weights.
+// firstBias and lastBias store the bias terms.
+// Final architecture: 117 inputs -> 4 hidden neurons -> 1 output.
 struct FNN {
     vector<vector<double>> first;
     vector<double> firstBias, last;
     double lastBias;
+    // PSEUDOCODE: allocate weights -> initialize them randomly -> zero biases.
+// Fixed random seeds make repeated experiments reproducible.
     FNN(int inputs, int hidden, int seed)
         : first(hidden, vector<double>(inputs)),
           firstBias(hidden, 0.0), last(hidden), lastBias(0.0) {
@@ -128,6 +154,12 @@ struct FNN {
             last[h] = init(rng);
         }
     }
+    // STEP 7: FORWARD PROPAGATION (the network makes a prediction)
+    // PSEUDOCODE:
+    // 1. For each hidden neuron: weighted sum of inputs + bias.
+    // 2. Apply sigmoid to obtain each hidden activation.
+    // 3. Combine hidden activations with output weights + output bias.
+    // 4. Apply sigmoid again -> probability of poisonous (class 1).
     double predict(const vector<double>& x, vector<double>* hiddenOut = nullptr) const {
         vector<double> hidden(first.size());
         for (int h = 0; h < (int)first.size(); ++h) {
@@ -140,14 +172,24 @@ struct FNN {
         if (hiddenOut) *hiddenOut = move(hidden);
         return sigmoid(z);
     }
+    // STEP 8: BACKPROPAGATION + STOCHASTIC GRADIENT DESCENT
+    // PSEUDOCODE: forward pass -> output error -> hidden-layer errors ->
+    // update every weight and bias using learningRate * gradient.
+    // Updates happen once per example, not once per whole dataset.
     // Single-example backpropagation / stochastic gradient descent.
     void update(const Sample& example, double lr) {
         vector<double> hidden;
         double p = predict(example.features, &hidden);
+        // With sigmoid output and binary cross-entropy:
+        // output error signal = predicted probability - correct label.
         double delta = p - example.label;
         vector<double> hd(hidden.size());
+        // CHAIN RULE: pass the output error backward into the hidden layer.
+        // hidden*(1-hidden) is the derivative of sigmoid.
+        // Calculate these BEFORE changing last[] weights.
         for (int h = 0; h < (int)hidden.size(); ++h)
             hd[h] = delta * last[h] * hidden[h] * (1.0 - hidden[h]);
+        // GRADIENT DESCENT: new weight = old weight - learningRate * gradient.
         for (int h = 0; h < (int)hidden.size(); ++h) {
             last[h] -= lr * delta * hidden[h];
             firstBias[h] -= lr * hd[h];
@@ -157,6 +199,10 @@ struct FNN {
         lastBias -= lr * delta;
     }
 };
+// STEP 9: MEASURE ERROR
+// Binary cross-entropy tells us how far predicted probabilities are from
+// the true 0/1 labels. Lower loss generally means more confident correct
+// predictions. It is distinct from accuracy.
 double loss(const FNN& model, const vector<Sample>& samples) {
     double total = 0;
     for (const auto& sample : samples) {
@@ -165,6 +211,9 @@ double loss(const FNN& model, const vector<Sample>& samples) {
     }
     return total / samples.size();
 }
+// STEP 10: RUN THE WHOLE EXPERIMENT
+// PSEUDOCODE: read CLI settings -> load -> split -> encode -> initialize ->
+// train for N epochs -> predict on validation/test -> report metrics.
 int main(int argc, char* argv[]) {
     try {
         string path = argc > 1 ? argv[1] : "data/mushroom.csv";
@@ -204,6 +253,8 @@ int main(int argc, char* argv[]) {
         cout << "Network: " << encoder.dimension << " -> " << hidden << " -> 1\n";
         cout << "Learning rate: " << lr << " | Epochs: " << epochs << "\n";
         auto start = chrono::steady_clock::now();
+        // TRAINING LOOP: an epoch is one full pass through training data.
+        // Shuffle examples, then call update() on each one.
         for (int epoch = 1; epoch <= epochs; ++epoch) {
             shuffle(training.begin(), training.end(), shuffleRng);
             for (const auto& sample : training) model.update(sample, lr);
@@ -213,6 +264,9 @@ int main(int argc, char* argv[]) {
         }
         auto stop = chrono::steady_clock::now();
 
+        // STEP 11: EVALUATION
+        // For each held-out example: predict -> apply 0.5 threshold ->
+        // count correct/incorrect edible and poisonous predictions.
         int matrix[2][2] = {{0, 0}, {0, 0}};
         for (const auto& sample : evaluation)
             ++matrix[sample.label][model.predict(sample.features) >= 0.5 ? 1 : 0];
